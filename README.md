@@ -8,8 +8,8 @@ database, and the fastest one is kept. The workloads are the Join Order Benchmar
 
 Two search drivers share the same agent, validation and timing code:
 
-- `search/search.py` runs an epsilon-greedy tree search (the main method).
-- `search/beamsearch.py` runs a beam search over the same tree (for comparison).
+- `search/beamsearch.py` runs a beam search (the main method).
+- `search/search.py` runs an epsilon-greedy tree search over the same tree (for comparison).
 
 `scaling-up-dataset/` has the scripts that scale IMDb up with Dscaler (2x, 5x, 7x)
 and rerun the search on the larger databases. It has its own
