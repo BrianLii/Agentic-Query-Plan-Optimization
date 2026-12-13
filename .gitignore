@@ -1,0 +1,19 @@
+# Downloaded and generated data
+/imdb/
+/vendor/
+/JOB/
+/JOB-Complex/
+/benchmark/generated/
+/benchmark/results/
+/scaling-up-dataset/DscalerSource/
+/scaling-up-dataset/DscalerFixed/
+/scaling-up-dataset/results/
+
+# Search output and lock
+/ongoing-search*/
+/.search.lock
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]

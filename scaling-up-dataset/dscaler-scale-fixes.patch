@@ -1,0 +1,1162 @@
+diff --git a/.gitignore b/.gitignore
+index cd2946a..b8be074 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -45,3 +45,5 @@ $RECYCLE.BIN/
+ Network Trash Folder
+ Temporary Items
+ .apdisk
++build-fixed/
++dist-fixed/
+diff --git a/build.sh b/build.sh
+new file mode 100755
+index 0000000..f002b82
+--- /dev/null
++++ b/build.sh
+@@ -0,0 +1,11 @@
++#!/usr/bin/env bash
++# Build dist-fixed/Dscaler.jar with plain javac (CommonLibs is vendored in src/db).
++set -euo pipefail
++cd "$(dirname "$0")"
++rm -rf build-fixed && mkdir -p build-fixed dist-fixed
++CP=lib/args4j-2.32.jar
++javac -nowarn -encoding UTF-8 -cp "$CP" -d build-fixed $(find src -name '*.java') 2>&1 | grep -v '^Note:' || true
++printf 'Main-Class: main.ArgumentParser\nClass-Path: lib/args4j-2.32.jar\n' > build-fixed/MANIFEST.MF
++jar cfm dist-fixed/Dscaler.jar build-fixed/MANIFEST.MF -C build-fixed .
++mkdir -p dist-fixed/lib && cp lib/args4j-2.32.jar dist-fixed/lib/
++echo "built dist-fixed/Dscaler.jar"
+diff --git a/src/db/structs/ArrayClass.java b/src/db/structs/ArrayClass.java
+new file mode 100644
+index 0000000..5c63876
+--- /dev/null
++++ b/src/db/structs/ArrayClass.java
+@@ -0,0 +1,30 @@
++package db.structs;
++
++/*
++ * To change this license header, choose License Headers in Project Properties.
++ * To change this template file, choose Tools | Templates
++ * and open the template in the editor.
++ */
++
++
++import java.util.ArrayList;
++import java.util.HashMap;
++import java.util.Map;
++
++/**
++ *
++ * @author Zhang Jiangwei
++ */
++
++public class ArrayClass {
++    public int[] fks;
++
++    public void initialize_FK(DB originalDB, String refTable, HashMap<Integer, ArrayList<Integer>> map) {
++        fks = new int[originalDB.tableSize.get(refTable)];
++            for (Map.Entry<Integer, ArrayList<Integer>> entry :map.entrySet()) {
++                for (int i : entry.getValue()) {
++                    fks[i] = entry.getKey();
++                }
++            }
++    }
++}
+diff --git a/src/db/structs/AttributeKey.java b/src/db/structs/AttributeKey.java
+new file mode 100644
+index 0000000..398fed0
+--- /dev/null
++++ b/src/db/structs/AttributeKey.java
+@@ -0,0 +1,20 @@
++/*
++ * To change this license header, choose License Headers in Project Properties.
++ * To change this template file, choose Tools | Templates
++ * and open the template in the editor.
++ */
++package db.structs;
++
++/**
++ *
++ * @author Zhang Jiangwei
++ */
++public class AttributeKey {
++
++    public String table;
++    public int attributeIndex;
++    
++    public String toString(){
++        return table + "-" + attributeIndex;
++    }
++}
+diff --git a/src/db/structs/AttributeType.java b/src/db/structs/AttributeType.java
+new file mode 100644
+index 0000000..34ad674
+--- /dev/null
++++ b/src/db/structs/AttributeType.java
+@@ -0,0 +1,18 @@
++/*
++ * To change this license header, choose License Headers in Project Properties.
++ * To change this template file, choose Tools | Templates
++ * and open the template in the editor.
++ */
++package db.structs;
++
++/**
++ *
++ * @author Zhang Jiangwei
++ */
++public enum AttributeType {
++    DISCRETE,
++    STRING,
++    CATEGORY,
++    TIMESTAMP,
++    PARTITION_TIMESTAMP
++}
+diff --git a/src/db/structs/ComKey.java b/src/db/structs/ComKey.java
+new file mode 100644
+index 0000000..34fe4f4
+--- /dev/null
++++ b/src/db/structs/ComKey.java
+@@ -0,0 +1,37 @@
++package db.structs;
++
++/*
++ * To change this license header, choose License Headers in Project Properties.
++ * To change this template file, choose Tools | Templates
++ * and open the template in the editor.
++ */
++
++
++
++/**
++ *
++ * @author Zhang Jiangwei
++ */
++public class ComKey {
++   public String sourceTable;
++   public String referencingTable;
++
++    public String getSourceTable() {
++        return sourceTable;
++    }
++
++    public int getReferenceposition() {
++        return referenceposition;
++    }
++   public int referenceposition;
++
++    @Override
++    public String toString() {
++      return this.sourceTable+"\t"+this.referencingTable;
++    }
++
++    public String getReferencingTable() {
++        return referencingTable;
++    }
++    
++}
+diff --git a/src/db/structs/DB.java b/src/db/structs/DB.java
+new file mode 100644
+index 0000000..c394d12
+--- /dev/null
++++ b/src/db/structs/DB.java
+@@ -0,0 +1,428 @@
++package db.structs;
++
++/*
++ * To change this license header, choose License Headers in Project Properties.
++ * To change this template file, choose Tools | Templates
++ * and open the template in the editor.
++ */
++import java.io.File;
++import java.io.FileNotFoundException;
++import java.io.IOException;
++import java.io.PrintWriter;
++import java.util.ArrayList;
++import java.util.HashMap;
++import java.util.HashSet;
++import java.util.Map;
++import java.util.Scanner;
++import java.util.Set;
++import java.util.logging.Level;
++import java.util.logging.Logger;
++
++/**
++ *
++ * @author ZhangJiangwei
++ */
++public class DB {
++    HashMap<String, AttributeType> groupType = new HashMap<>();
++    public HashMap<String, String[]> groupData = new HashMap<>();
++    public Table[] tables;
++    public HashMap<String, Integer> tableMapping = new HashMap<>(); //tableMapping
++
++    public HashMap<String, Integer> tableSize = new HashMap<>();
++    public HashMap<String, Integer> fkSize = new HashMap<>();
++    public HashMap<String, String> tableType = new HashMap<>();
++    public HashMap<String, ArrayList<String>> table_attr_map = new HashMap<>();
++    public HashMap<String, ArrayList<ComKey>> fkRelation = new HashMap<>();
++    public HashMap<String, ArrayList<ComKey>> mergedDegreeTitle = new HashMap<>();
++    public HashMap<ComKey, Integer> comKeyMap = new HashMap<>();  //chainKey_map
++    public HashMap<String, HashMap<Integer, String>> groupAttributePositionMap = new HashMap<>();
++    public HashMap<String, HashMap<Integer, AttributeType>> typeAttributePositionMap = new HashMap<>();
++    private String configurationFile;
++    public HashMap<String, ArrayList<String>> restructedTableCKMap = new HashMap();
++    public HashMap<String, ArrayList<String>> referencingTables = new HashMap<>();
++    // synchronized: called concurrently by one ParaReferencingOnlyTableGeneration thread per
++    // table; the unsynchronized HashMap cache lost entries and returned null (NPE, empty table).
++    public synchronized ArrayList<String> getReferencingTables(String table){
++        if (referencingTables.containsKey(table)){
++            return referencingTables.get(table);
++        }
++        ArrayList<String> tables = new ArrayList<>();
++        if (fkRelation.containsKey(table)){
++            for (ComKey ck: fkRelation.get(table)){
++                tables.add(ck.sourceTable);
++            }
++        }
++        referencingTables.put(table, tables);
++        return referencingTables.get(table); 
++    }
++    
++    public void producessTableCKMap() {
++        for (String table : fkRelation.keySet()) {
++            ArrayList<String> arrayList = new ArrayList<>();
++            for (ComKey ck : fkRelation.get(table)) {
++                arrayList.add(tableType.get(ck.sourceTable));
++            }
++            restructedTableCKMap.put(table, arrayList);
++        }
++    }
++
++    public int getTableID(String table) {
++        return tableMapping.get(table);
++    }
++
++    public void dropFKs() {
++        for (Table t : tables) {
++            t.fks = null;
++        }
++    }
++    
++    public String[] getTableNonKeyString(int tableID){
++         return tables[tableID].nonKeys;
++    }
++    
++    public void outputRandomFKDB(String suffix, String outputDir, String loadOption){
++        for (Table table: tables){
++            ParaDBWriter paraWriter = new ParaDBWriter(table, loadOption, outputDir, suffix, Options.randomFK);
++            Thread thread = new Thread(paraWriter);
++            thread.start();
++        }
++    
++    }
++    
++    public void outputDB(String suffix, String outputDir, String loadOption){
++        for (Table table: tables){
++            ParaDBWriter paraWriter = new ParaDBWriter(table, loadOption, outputDir, suffix);
++            Thread thread = new Thread(paraWriter);
++            thread.start();
++        }
++    }
++    
++    public String searchParitionGroupName() {
++        for (String groupName : groupType.keySet()) {
++            if (groupType.get(groupName).equals(AttributeType.PARTITION_TIMESTAMP)) {
++                return groupName;
++            }
++        }
++        return null;
++    }
++
++    public void loadMap(String configFile) {
++        try {
++            Scanner scanner = new Scanner(new File(configFile));
++            this.configurationFile = configFile;
++            while (scanner.hasNext()) {
++                String[] splits = scanner.nextLine().trim().split("\\s+");
++                int num = Integer.parseInt(splits[1]);
++                String tableName = splits[0];
++                this.fkSize.put(tableName, num);
++                this.tableSize.put(tableName, Integer.parseInt(splits[2]));
++
++                if (splits.length > 3) {
++                    this.tableType.put(tableName, splits[3]);
++                }
++                String[] attributes = scanner.nextLine().split("\\s+");
++                ArrayList<String> arr = new ArrayList<>();
++                for (int i = 0; i < attributes.length; i++) {
++                    arr.add(attributes[i]);
++                }
++                table_attr_map.put(tableName, arr);
++            }
++            scanner.close();
++        } catch (FileNotFoundException ex) {
++            Logger.getLogger(DB.class.getName()).log(Level.SEVERE, null, ex);
++        }
++    }
++
++    //Return the map which indicates the FK referencing relation. Key is the table name, Value is the referenced table and the corrspoondoing index.
++    public void load_fkRelation() {
++        for (Map.Entry<String, ArrayList<String>> table : table_attr_map.entrySet()) {
++            String tName = table.getKey();
++            ArrayList<String> fks = new ArrayList<>();
++
++            for (int i = 1; i < table.getValue().size(); i++) {
++                String aName = table.getValue().get(i);
++                if (aName.contains("-")) {
++                    String[] temp = aName.split("-");
++                    //table_attr_map.get(tName).set(i, temp[0]);
++                    String[] temps = temp[1].split(":");
++                    ComKey comkey = new ComKey();
++                    comkey.sourceTable = temps[0];
++                    comkey.referencingTable = tName;
++                    comkey.referenceposition = i;
++                    int chainKey_size = comKeyMap.size();
++                    comKeyMap.put(comkey, chainKey_size);
++
++                    if (!(tName.equals("socialgraph") && i == 2)) {
++                        fks.add(temps[0]);
++                        if (!this.fkRelation.containsKey(tName)) {
++                            fkRelation.put(tName, new ArrayList<ComKey>());
++                        }
++                        if (!fkRelation.get(tName).contains(comkey)) {
++                            fkRelation.get(tName).add(comkey);
++                        }
++                    } else {
++                        fkRelation.get(tName).add(fkRelation.get(tName).get(0));
++                    }
++                }
++            }
++
++        }
++
++    }
++    
++    /**
++     * Load file into memory
++     * @param filePath
++     * @param leading
++     * @param ignoreFirst
++     * @param delim
++     * @param loadOption
++     * @param suffix
++     * @param configurationFile 
++     */
++    public void initial_loading(String filePath, int leading, boolean ignoreFirst, String delim, String loadOption,
++            String suffix, String configurationFile) {
++        long startTime = System.currentTimeMillis();
++
++        try {
++            loadMap(configurationFile);
++            System.out.println("====================Map Loaded=============================");
++            load_fkRelation();
++            System.out.println("=========================loadTuples=======================");
++
++            processMergeDegreeTitle();
++            if (loadOption.equals(Options.loadFull)) {
++                parseNonKeyTypes(table_attr_map);
++            }
++            loadTuple(filePath, leading, ignoreFirst, delim, loadOption, suffix);
++            for (String table:fkRelation.keySet()){
++                int tableID = getTableID(table);
++                tables[tableID].fkMaximum = new int[fkRelation.get(table).size()];
++                for (int i=0; i < fkRelation.get(table).size(); i++){
++                    ComKey ck = fkRelation.get(table).get(i);
++                    String fkTable = ck.sourceTable;
++                    tables[tableID].fkMaximum[i] = tableSize.get(fkTable);
++                }
++            }
++            producessTableCKMap();
++        } catch (FileNotFoundException ex) {
++            Logger.getLogger(DB.class.getName()).log(Level.SEVERE, null, ex);
++        } catch (IOException ex) {
++            Logger.getLogger(DB.class.getName()).log(Level.SEVERE, null, ex);
++        }
++        long endTime = System.currentTimeMillis();
++        System.err.println("loadingTime: " + (endTime - startTime)/1000 );
++    }
++
++    private AttributeType parseStringType(String split) {
++        switch (split) {
++            case "D":
++                return AttributeType.DISCRETE;
++            case "C":
++                return AttributeType.CATEGORY;
++            case "T":
++                return AttributeType.TIMESTAMP;
++            case "S":
++                return AttributeType.STRING;
++            case "P":
++                return AttributeType.PARTITION_TIMESTAMP;
++        }
++
++        System.err.println("The type is WRONG!!! \t " + split);
++        System.exit(-1);
++        return null;
++    }
++
++    private void parseNonKeyTypes(HashMap<String, ArrayList<String>> maps) {
++
++        for (Map.Entry<String, ArrayList<String>> table : maps.entrySet()) {
++            int skip = 0;
++            if (fkSize.containsKey(table.getKey())) {
++                skip = fkSize.get(table.getKey());
++            }
++
++            for (int i = 1 + skip; i < table.getValue().size(); i++) {
++                String attributeName = table.getValue().get(i);
++
++                String[] splits = attributeName.trim().split(":");
++                AttributeType type = parseStringType(splits[0]);
++                String tableName = table.getKey();
++                String group = "" + System.currentTimeMillis();
++                if (splits.length > 2) {
++                    group = splits[1];
++                }
++                if (!groupAttributePositionMap.containsKey(tableName)) {
++                    groupAttributePositionMap.put(tableName, new HashMap<Integer, String>());
++                    typeAttributePositionMap.put(tableName, new HashMap<Integer, AttributeType>());
++                }
++                groupAttributePositionMap.get(tableName).put(i - 1 - skip, group);
++                typeAttributePositionMap.get(tableName).put(i - 1 - skip, type);
++                groupType.put(group, type);
++            }
++        }
++    }
++
++    public void loadTuple(String filePath, int leading, boolean ignoreFirst, String delim, String loadOption, String suffix) throws FileNotFoundException, IOException {
++        ArrayList<Thread> liss = new ArrayList<>();
++        this.tables
++                = new Table[this.table_attr_map.size()];
++        int count = 0;
++        for (String table : this.table_attr_map.keySet()) {
++            ReadFullTable pr = new ReadFullTable(table, ignoreFirst, count, tableSize, leading, delim, loadOption,
++                    fkSize.get(table), filePath, suffix, tables);
++            this.tableMapping.put(table, count);
++            count++;
++            Thread thr = new Thread(pr);
++            liss.add(thr);
++            thr.start();
++        }
++        for (Thread thr : liss) {
++            try {
++                thr.join();
++            } catch (InterruptedException ex) {
++            }
++        }
++    }
++
++    public void processMergeDegreeTitle() {
++        HashSet<ComKey> temp = new HashSet<>();
++        for (ArrayList<ComKey> cks : fkRelation.values()) {
++            temp.addAll(cks);
++        }
++        for (ComKey key : temp) {
++            if (!mergedDegreeTitle.containsKey(key.sourceTable)) {
++                mergedDegreeTitle.put(key.sourceTable, new ArrayList<ComKey>());
++            }
++            if (!mergedDegreeTitle.get(key.sourceTable).contains(key)) {
++                mergedDegreeTitle.get(key.sourceTable).add(key);
++            }
++        }
++    }
++
++    public void outputConfiguration(String outStr, int[] printedNum) {
++        try {
++            PrintWriter pw = new PrintWriter(new File(outStr + "/" + configurationFile));
++            for (String tableName : table_attr_map.keySet()) {
++                int tableNum = getTableID(tableName);
++                pw.println(tableName + "\t" + fkSize.get(tableName) + "\t" + printedNum[tableNum]);
++                String line = "";
++                for (String split : table_attr_map.get(tableName)) {
++                    line += "\t" + split;
++                }
++                pw.println(line.trim());
++            }
++            pw.close();
++
++        } catch (FileNotFoundException ex) {
++            Logger.getLogger(DB.class.getName()).log(Level.SEVERE, null, ex);
++        }
++    }
++
++    public void loadMappedData(String inStr) {
++        for (String grounName : groupType.keySet()) {
++            try {
++                Scanner scanner = new Scanner(new File(inStr + "/" + grounName + Options.outputMapSuff));
++                int num = Integer.parseInt(scanner.nextLine().trim());
++                String[] map = new String[num];
++                while (scanner.hasNext()) {
++                    String[] splits = scanner.nextLine().trim().split("\\s+");
++                    int id = Integer.parseInt(splits[1]);
++                    map[id] = splits[0];
++                }
++                scanner.close();
++                groupData.put(grounName, map);
++            } catch (FileNotFoundException ex) {
++                Logger.getLogger(DB.class.getName()).log(Level.SEVERE, null, ex);
++            }
++        }
++    }
++
++    public String getTableType(String tableName) {
++        return tableType.get(tableName);
++    }
++
++    public int getNumberOfTables() {
++        return tableSize.size();
++    }
++
++    public ArrayList<ComKey> getTableFKs(String editingTable) {
++        return fkRelation.get(editingTable);
++    }
++
++    public int[] getTableFKValues(int editingTableID, int pid) {
++        return tables[editingTableID].fks[pid];
++    }
++
++    public int getTableSize(String table) {
++        return tableSize.get(table);
++    }
++
++    public Set<String> getAllTables() {
++        return tableSize.keySet();
++    }
++
++    public int[][] getTableNonKeyValues(int tableID) {
++        return tables[tableID].fullNonKeys;
++    }
++    
++    
++
++    public int[] getTableColumn(int tableID, int tableCol) {
++        int[] result = new int[tables[tableID].fullNonKeys.length];
++        for (int i=0; i < result.length; i++){
++            result[i] = tables[tableID].fullNonKeys[i][tableCol];
++        }
++        return result;
++    }
++
++    public int getNonKeyTableLength(int tableID) {
++        return tables[tableID].fullNonKeys.length;
++    }
++    
++    public int getTableNonKeyLength(int tableID){
++        if ( tables[tableID].fullNonKeys != null && tables[tableID].fullNonKeys.length>1){
++            if (tables[tableID].fullNonKeys[0]!=null){
++                return tables[tableID].fullNonKeys[0].length;
++            }
++        }
++        return 0;
++    }
++
++    public int getTableColumnNumber(int tableID, int tableCol, int i) {
++        return tables[tableID].fullNonKeys[i][tableCol];
++    }
++
++    public int getMaxNonkeyNumber(int tableID, int tableCol) {
++        return tables[tableID].nonKeyMaxNum[tableCol];
++    }
++
++    public void updateTableNonKey(int tableID, int[] indexes, int[] values, int pid) {
++        for (int i = 0; i < indexes.length; i++){
++            tables[tableID].fullNonKeys[pid][indexes[i]] = values[i]; 
++        }
++    }
++
++    public int[] getMaxNumber(int tableID, int[] indexes) {
++        int[] maxNumber = new int[indexes.length];
++        for (int i =0; i< indexes.length; i++){
++            maxNumber[i] = tables[tableID].nonKeyMaxNum[indexes[i]];
++        }
++        return maxNumber;
++    }
++
++    public Set<ComKey> getComKeys() {
++        return comKeyMap.keySet();
++    }
++    
++    public int[] getFKValues(int tableID, int tupleID){
++        return tables[tableID].fks[tupleID];
++    }
++
++    public String getTableName(int tableID) {
++        return tables[tableID].tableName;
++    }
++    
++
++    
++
++}
+diff --git a/src/db/structs/Options.java b/src/db/structs/Options.java
+new file mode 100644
+index 0000000..51a2a2c
+--- /dev/null
++++ b/src/db/structs/Options.java
+@@ -0,0 +1,29 @@
++/*
++ * To change this license header, choose License Headers in Project Properties.
++ * To change this template file, choose Tools | Templates
++ * and open the template in the editor.
++ */
++package db.structs;
++
++/**
++ *
++ * @author workshop
++ */
++public class Options {
++    public static String randomFK="randomFK";
++    public static String loadFK = "loadFK";
++    public static String loadFull = "loadFull";
++    public static String outputMappedData = "outputMappedData";
++    public static String outputMapSuff = ".map";
++    public static String outputMappedDataSuff = ".mapped";
++    public static String outputScaledDataSuff = ".scaled";
++    public static String outputPartitionDataSuff = ".part";
++    public static String outputOneColumnDegreeSuff = ".dis";
++    public static String suffTimeSeries = ".ts";
++    public static String suffSortedMap = ".sorted";
++    public static String outputMap = ".outputMap";
++    
++    public static String suffPredictionTimeSeries = "prediction.csv";
++    public static int AIBound = 0;
++    public static int MABound = 0;
++}
+diff --git a/src/db/structs/ParaDBWriter.java b/src/db/structs/ParaDBWriter.java
+new file mode 100644
+index 0000000..344a04c
+--- /dev/null
++++ b/src/db/structs/ParaDBWriter.java
+@@ -0,0 +1,94 @@
++/*
++ * To change this license header, choose License Headers in Project Properties.
++ * To change this template file, choose Tools | Templates
++ * and open the template in the editor.
++ */
++package db.structs;
++
++import java.io.File;
++import java.io.FileNotFoundException;
++import java.io.PrintWriter;
++import java.util.Random;
++import java.util.logging.Level;
++import java.util.logging.Logger;
++
++/**
++ *
++ * @author Zhang-Jiangwei
++ */
++class ParaDBWriter implements Runnable {
++
++    Table table;
++    String loadOption;
++    String outputDir;
++    String suffix;
++    String randomFKOption;
++
++    ParaDBWriter(Table table, String loadOption, String outputDir, String suffix) {
++        this.table = table;
++        this.loadOption = loadOption;
++        this.outputDir = outputDir;
++        this.suffix = suffix;
++    }
++
++    ParaDBWriter(Table table, String loadOption, String outputDir, String suffix, String randomFKOption) {
++        this.table = table;
++        this.loadOption = loadOption;
++        this.outputDir = outputDir;
++        this.suffix = suffix;
++        this.randomFKOption = randomFKOption;
++    }
++
++    @Override
++    public void run() {
++        if (randomFKOption.equals(Options.randomFK)) {
++            PrintWriter pw = null;
++            Random random = new Random();
++            try {
++                pw = new PrintWriter(new File(outputDir + File.separator + table.tableName + suffix));
++                for (int pid = 0; pid < table.fks.length; pid++) {
++                    String line = "" + pid;
++                    for (int j = 0; j < table.fks[pid].length; j++) {
++                        line += "\t" + random.nextInt(table.fkMaximum[j]);
++                    }
++                    if (loadOption.equals(Options.loadFK)) {
++                        line += "\t" + table.nonKeys[pid];
++                    } else {
++                        for (int j = 0; j < table.fullNonKeys[pid].length; j++) {
++                            line += "\t" + table.fullNonKeys[pid][j];
++                        }
++                    }
++                    pw.println(line);
++                }
++            } catch (FileNotFoundException ex) {
++                Logger.getLogger(ParaDBWriter.class.getName()).log(Level.SEVERE, null, ex);
++            } finally {
++                pw.close();
++            }
++        } else {
++            PrintWriter pw = null;
++            try {
++                pw = new PrintWriter(new File(outputDir + File.separator + table.tableName + suffix));
++                for (int pid = 0; pid < table.fks.length; pid++) {
++                    String line = "" + pid;
++                    for (int j = 0; j < table.fks[pid].length; j++) {
++                        line += "\t" + table.fks[pid][j];
++                    }
++                    if (loadOption.equals(Options.loadFK)) {
++                        line += "\t" + table.nonKeys[pid];
++                    } else {
++                        for (int j = 0; j < table.fullNonKeys[pid].length; j++) {
++                            line += "\t" + table.fullNonKeys[pid][j];
++                        }
++                    }
++                    pw.println(line);
++                }
++            } catch (FileNotFoundException ex) {
++                Logger.getLogger(ParaDBWriter.class.getName()).log(Level.SEVERE, null, ex);
++            } finally {
++                pw.close();
++            }
++        }
++    }
++
++}
+diff --git a/src/db/structs/ParaReader.java b/src/db/structs/ParaReader.java
+new file mode 100644
+index 0000000..600d059
+--- /dev/null
++++ b/src/db/structs/ParaReader.java
+@@ -0,0 +1,105 @@
++/*
++ * To change this license header, choose License Headers in Project Properties.
++ * To change this template file, choose Tools | Templates
++ * and open the template in the editor.
++ */
++package db.structs;
++
++import java.io.BufferedReader;
++import java.io.FileInputStream;
++import java.io.FileNotFoundException;
++import java.io.IOException;
++import java.io.InputStreamReader;
++import java.util.HashMap;
++import java.util.StringTokenizer;
++import java.util.logging.Level;
++import java.util.logging.Logger;
++
++/**
++ *
++ * @author workshop
++ */
++public class ParaReader implements Runnable {
++
++    String table;
++    String delim;
++    boolean ignoreFirst;
++    String filePath;
++    Integer fkSize;
++    Table[] tables;
++    HashMap<String, Integer> tableSize;
++    int tableNum;
++    int leading;
++
++    ParaReader(String table) {
++        this.table = table;
++    }
++
++    @Override
++    public void run() {
++        FileInputStream input1 = null;
++        try {
++            input1 = new FileInputStream(filePath + "/" + table + ".txt");
++            BufferedReader scanner = new BufferedReader(new InputStreamReader(input1), 5000000);
++            StringTokenizer st;
++            Table tb = new Table();
++            if (this.ignoreFirst) {
++                scanner.readLine().trim().split(delim);
++            }
++            String input = scanner.readLine().trim();
++            int leng = input.trim().split(delim).length;
++            int count = 0;
++            int[][] fks = new int[this.tableSize.get(table)][fkSize];
++            String[] nonKeys = new String[this.tableSize.get(table)];
++            while (input != null) {
++                st = new StringTokenizer(input.trim());
++                int t = Integer.parseInt(st.nextToken())-this.leading;
++                    for (int i = 1; i < leng && i < this.fkSize + 1; i++) {
++                        fks[t][i - 1] = Integer.parseInt(st.nextToken())-this.leading;
++                        if (fks[t][i - 1]<0){
++                        fks[t][i - 1] = 0;
++                        }
++                    }
++                    String nonkey = "";
++                    for (int i = this.fkSize + 1; i<leng;i++){
++                        if (st.hasMoreTokens()){
++                        nonkey += "\t" + st.nextToken();}
++                        else{
++                            nonkey+="\t" + "null"; 
++                        }
++                    }
++                    nonKeys[t] = nonkey.trim();
++               //  } catch (Exception ne) {
++               //     System.out.println(ne.fillInStackTrace());
++               //     System.out.println(count + " : " + input + " Table: " + table);
++               // }
++
++                count++;
++                input = scanner.readLine();
++
++            }
++            tb.fks = fks;
++            tb.nonKeys = nonKeys;
++            tb.tableName = table;
++            tb.fkSize =fkSize; 
++            tables[this.tableNum] = tb;
++            tables[this.tableNum].tableName = this.table;
++            System.out.println("Mem=====" + table + "   " + count + "    " + delim + "    " + leng + "  " + "====");
++            
++            scanner.close();
++            scanner = null;
++        } catch (FileNotFoundException ex) {
++            Logger.getLogger(ParaReader.class.getName()).log(Level.SEVERE, null, ex);
++        } catch (IOException ex) {
++            Logger.getLogger(ParaReader.class.getName()).log(Level.SEVERE, null, ex);
++        } finally {
++            try {
++                input1.close();
++            } catch (IOException ex) {
++                Logger.getLogger(ParaReader.class.getName()).log(Level.SEVERE, null, ex);
++            }
++        }
++    }
++
++ 
++}
+diff --git a/src/db/structs/ReadFullTable.java b/src/db/structs/ReadFullTable.java
+new file mode 100644
+index 0000000..3c3f58b
+--- /dev/null
++++ b/src/db/structs/ReadFullTable.java
+@@ -0,0 +1,159 @@
++/*
++ * To change this license header, choose License Headers in Project Properties.
++ * To change this template file, choose Tools | Templates
++ * and open the template in the editor.
++ */
++package db.structs;
++
++import java.io.BufferedReader;
++import java.io.FileInputStream;
++import java.io.FileNotFoundException;
++import java.io.IOException;
++import java.io.InputStreamReader;
++import java.util.HashMap;
++import java.util.StringTokenizer;
++import java.util.logging.Level;
++import java.util.logging.Logger;
++
++/**
++ *
++ * @author Zhang Jiangwei
++ */
++public class ReadFullTable implements Runnable {
++
++    private String tableName;
++    private String delimiter;
++    private boolean ignoreFirstLine;
++    private String inputDir;
++    private int fkSize;
++    private Table[] tables;
++    private HashMap<String, Integer> tableSize;
++    private int tableNumber;
++    private int leading;
++    private String loadingOption;
++    private  String suffix;
++    ReadFullTable(String tableName, boolean ignoreFirstLine, int tableNumber, HashMap<String, Integer> tableSizeMap,
++            int leading, String delimiter, String loadingOption, int fkSize, String inputDir, String suffix, Table[] tables) {
++        this.tableName = tableName;
++        this.ignoreFirstLine = ignoreFirstLine;
++        this.tableNumber = tableNumber;
++        this.tableSize = tableSizeMap;
++        this.leading = leading;
++        this.delimiter = delimiter;
++        this.loadingOption = loadingOption;
++        this.fkSize = fkSize;
++        this.inputDir = inputDir;
++        this.suffix = suffix;
++        this.tables = tables;
++    }
++
++
++
++    @Override
++    public void run() {
++        FileInputStream inputStream = null;
++        try {
++            inputStream = new FileInputStream(inputDir + "/" + tableName + suffix);
++            BufferedReader scanner = new BufferedReader(new InputStreamReader(inputStream), 5000000);
++            if (this.ignoreFirstLine) {
++                scanner.readLine().trim().split(delimiter);
++            }
++
++            Table tableObject = new Table();
++            tables[this.tableNumber] = tableObject;
++            tables[this.tableNumber].tableName = this.tableName;
++            tables[this.tableNumber].fkSize = this.fkSize;
++          
++            if (loadingOption.equals(Options.loadFK)) {
++                loadTableFKOption(tableObject, scanner);
++            } else if (loadingOption.equals(Options.loadFull)){
++                loadTableFullOption(tableObject, scanner);
++            }
++
++            scanner.close();
++            scanner = null;
++            
++        } catch (FileNotFoundException ex) {
++            Logger.getLogger(ReadFullTable.class.getName()).log(Level.SEVERE, null, ex);
++        } catch (IOException ex) {
++            Logger.getLogger(ReadFullTable.class.getName()).log(Level.SEVERE, null, ex);
++        } finally {
++            try {
++                inputStream.close();
++            } catch (IOException ex) {
++                Logger.getLogger(ReadFullTable.class.getName()).log(Level.SEVERE, null, ex);
++            }
++        }
++    }
++    
++     private void loadTableFullOption(Table tableObject, BufferedReader scanner) {
++        try {
++            String input = scanner.readLine().trim();
++            StringTokenizer tokenizer;
++            int attributeLength = input.trim().split(delimiter).length;
++            int[][] fks = new int[this.tableSize.get(tableName)][fkSize];
++            int[][] fullNonKeys = new int[this.tableSize.get(tableName)][attributeLength-1-fkSize];
++            int[] maxNum = new int[this.tableSize.get(tableName)];
++            while (input != null) {
++                tokenizer = new StringTokenizer(input.trim());
++                int pkID = Integer.parseInt(tokenizer.nextToken()) - this.leading;
++                for (int fkIndex = 1; fkIndex < attributeLength && fkIndex < this.fkSize + 1; fkIndex++) {
++                    fks[pkID][fkIndex - 1] = Integer.parseInt(tokenizer.nextToken()) - this.leading;
++                }
++                
++                
++                for (int attributeIndex = this.fkSize + 1; attributeIndex < attributeLength; attributeIndex++) {
++                    int nonKeyID = Integer.parseInt(tokenizer.nextToken()) - this.leading;
++                    fullNonKeys[pkID][attributeIndex-this.fkSize-1] = nonKeyID;
++                    maxNum[attributeIndex - fkSize - 1] = Math.max(maxNum[attributeIndex - fkSize - 1], nonKeyID);
++                }
++
++                input = scanner.readLine();
++
++            }
++            tableObject.fks = fks;
++            tableObject.fullNonKeys = fullNonKeys;
++            tableObject.nonKeyMaxNum = maxNum;
++            
++        } catch (IOException ex) {
++            Logger.getLogger(ReadFullTable.class.getName()).log(Level.SEVERE, null, ex);
++        }
++    }
++
++    private void loadTableFKOption(Table tableObject, BufferedReader scanner) {
++        try {
++            String input = scanner.readLine().trim();
++            StringTokenizer tokenizer;
++            int attributeLength = input.trim().split(delimiter).length;
++            int[][] fks = new int[this.tableSize.get(tableName)][fkSize];
++            String[] nonKeys = new String[this.tableSize.get(tableName)];
++            while (input != null) {
++                tokenizer = new StringTokenizer(input.trim());
++                int pkID = Integer.parseInt(tokenizer.nextToken()) - this.leading;
++                for (int fkIndex = 1; fkIndex < attributeLength && fkIndex < this.fkSize + 1; fkIndex++) {
++                    fks[pkID][fkIndex - 1] = Integer.parseInt(tokenizer.nextToken()) - this.leading;
++                }
++                String nonkey = "";
++                
++                for (int attributeIndex = this.fkSize + 1; attributeIndex < attributeLength; attributeIndex++) {
++                    if (tokenizer.hasMoreTokens()) {
++                        nonkey += "\t" + tokenizer.nextToken();
++                    } else {
++                        nonkey += "\t" + "null";
++                    }
++                }
++                if (!nonkey.isEmpty()){
++                nonKeys[pkID] = nonkey.trim();
++                }
++                input = scanner.readLine();
++
++            }
++            
++            tableObject.fks = fks;
++            tableObject.nonKeys = nonKeys;
++        } catch (IOException ex) {
++            Logger.getLogger(ReadFullTable.class.getName()).log(Level.SEVERE, null, ex);
++        }
++    }
++
++}
+diff --git a/src/db/structs/Table.java b/src/db/structs/Table.java
+new file mode 100644
+index 0000000..b183739
+--- /dev/null
++++ b/src/db/structs/Table.java
+@@ -0,0 +1,26 @@
++package db.structs;
++
++/*
++ * To change this license header, choose License Headers in Project Properties.
++ * To change this template file, choose Tools | Templates
++ * and open the template in the editor.
++ */
++
++
++/**
++ *
++ * @author Zhang Jiangwei
++ */
++//By default, the first attribute is PK, and it is integer
++public class Table {
++   public int[][] fks; //exclude pk
++   public String[] nonKeys;//
++   public int[][] fullNonKeys;
++   public String[] attributeNames; //nonKey Attributes
++   public AttributeType[] attributeTypes;
++   public String tableName;
++   public int fkSize; //fk size
++   public int[] nonKeyMaxNum;
++   public int[] fkMaximum;
++  
++}
+diff --git a/src/main/Dscaler.java b/src/main/Dscaler.java
+index a8d7288..47aa1e9 100644
+--- a/src/main/Dscaler.java
++++ b/src/main/Dscaler.java
+@@ -78,7 +78,12 @@ public class Dscaler {
+         } else {
+             for (String table : originalDB.getAllTables()) {
+                 int size = originalDB.getTableSize(table);
+-                scaledTableSize.put(table, (int) (size * this.staticS));
++                double scaled = size * this.staticS;
++                if (scaled >= Integer.MAX_VALUE) {
++                    throw new ArithmeticException("scaled size of " + table + " (" + (long) scaled
++                            + ") exceeds Java int / array limits");
++                }
++                scaledTableSize.put(table, (int) scaled);
+             }
+         }
+ 
+diff --git a/src/main/EdgeAdjust.java b/src/main/EdgeAdjust.java
+index 2e5d1ee..87fd664 100644
+--- a/src/main/EdgeAdjust.java
++++ b/src/main/EdgeAdjust.java
+@@ -135,9 +135,9 @@ class EdgeAdjust extends Sort {
+             res.put(degreeList.get(i), frequencies.get(i));
+         }
+ 
+-        int p = 0;
++        long p = 0;
+         for (Entry<Integer, Integer> entry : res.entrySet()) {
+-            p += entry.getKey() * entry.getValue();
++            p += (long) entry.getKey() * entry.getValue();
+         }
+         if (p != scaledEdgeSize) {
+             System.err.println("edep: " + p);
+@@ -153,14 +153,16 @@ class EdgeAdjust extends Sort {
+      * @param value
+      * @return The product of two input vector
+      */
++    // long + exact narrowing: sum(degree * frequency) is ~ the referencing table size and the
++    // FK adjustment can push it further; an int overflow here would silently corrupt edgeDiff.
+     private int product(ArrayList<Integer> x, ArrayList<Integer> value) {
+-        int sum = 0;
++        long sum = 0;
+         for (int i = 0; i < x.size(); i++) {
+             if (x.get(i) > 0 && value.get(i) > 0) {
+-                sum += x.get(i) * value.get(i);
++                sum += (long) x.get(i) * value.get(i);
+             }
+         }
+-        return sum;
++        return Math.toIntExact(sum);
+     }
+ 
+     /**
+diff --git a/src/main/NodeAdjustment.java b/src/main/NodeAdjustment.java
+index bce38f1..020dce7 100644
+--- a/src/main/NodeAdjustment.java
++++ b/src/main/NodeAdjustment.java
+@@ -18,11 +18,11 @@ public class NodeAdjustment {
+      * @return
+      */
+     private int sumVector(ArrayList<Integer> x) {
+-        int sum = 0;
++        long sum = 0;
+         for (int y : x) {
+             sum += y;
+         }
+-        return sum;
++        return Math.toIntExact(sum);
+     }
+ 
+     /**
+diff --git a/src/paraComputation/ParaCompAvaStats.java b/src/paraComputation/ParaCompAvaStats.java
+index 1e42b8e..de33e43 100644
+--- a/src/paraComputation/ParaCompAvaStats.java
++++ b/src/paraComputation/ParaCompAvaStats.java
+@@ -64,9 +64,9 @@ public class ParaCompAvaStats implements Runnable {
+ 
+             int[] ckAvaCounts = new int[jointDegreeFreqEntry.getKey().size()];
+             for (int i = 0; i < jointDegreeEntry.getKey().size(); i++) {
+-                int c = jointDegreeFreqEntry.getValue() * jointDegreeFreqEntry.getKey().get(i);
++                int c = Math.multiplyExact(jointDegreeFreqEntry.getValue(), jointDegreeFreqEntry.getKey().get(i));
+                 if (index >= 0) {
+-                    sum += c;
++                    sum = Math.addExact(sum, c);
+                 }
+                 ckAvaCounts[i] = c;
+             }
+diff --git a/src/paraComputation/ParaReferencingOnlyTableGeneration.java b/src/paraComputation/ParaReferencingOnlyTableGeneration.java
+index 32f0e0e..45fa4cd 100644
+--- a/src/paraComputation/ParaReferencingOnlyTableGeneration.java
++++ b/src/paraComputation/ParaReferencingOnlyTableGeneration.java
+@@ -137,6 +137,36 @@ public class ParaReferencingOnlyTableGeneration implements Runnable {
+             int firstCKIdsLength = this.jointDegreeAvaStats.get(firstCK.getSourceTable()).get(scaledRVFrequency.getKey().get(0)).ids.length;
+             int firstCKStartingIndex = this.jointDegreeAvaStats.get(firstCK.getSourceTable()).get(scaledRVFrequency.getKey().get(0)).startIndex[firstCKIndex];
+ 
++            if (frequency < firstCKIdsLength) {
++                // Sparse path, same output as the dense loop below: only the `frequency` slots
++                // [start, start+frequency) (mod length) get one tuple each, visited in ascending
++                // index order. The dense version allocates and scans the whole joint-degree group
++                // for every RV entry, which is quadratic when groups are large (e.g. name).
++                int secondCKIdsLength = this.jointDegreeAvaStats.get(secondCK.getSourceTable()).get(scaledRVFrequency.getKey().get(1)).ids.length;
++                int secondCKStartingIndex = this.jointDegreeAvaStats.get(secondCK.getSourceTable()).get(scaledRVFrequency.getKey().get(1)).startIndex[secondCKIndex];
++                if (saveRVMapFlag) {
++                    closestRV = calculateClosestRV(scaledRVFrequency.getKey(), currentTable);
++                }
++                int[] firstIds = jointDegreeAvaStats.get(firstCK.sourceTable).get(scaledRVFrequency.getKey().get(0)).ids;
++                int[] secondIds = jointDegreeAvaStats.get(secondCK.sourceTable).get(scaledRVFrequency.getKey().get(1)).ids;
++                int end = firstCKStartingIndex + frequency;
++                int[][] ranges = end <= firstCKIdsLength
++                        ? new int[][]{{firstCKStartingIndex, end}}
++                        : new int[][]{{0, end - firstCKIdsLength}, {firstCKStartingIndex, firstCKIdsLength}};
++                for (int[] range : ranges) {
++                    for (int firstCKIDIndex = range[0]; firstCKIDIndex < range[1]; firstCKIDIndex++) {
++                        printTuple(tableID, firstIds[firstCKIDIndex] + delimiter + secondIds[secondCKStartingIndex],
++                                currentID, extractOriginalID(closestRV), pw);
++                        secondCKStartingIndex++;
++                        secondCKStartingIndex = secondCKStartingIndex % secondCKIdsLength;
++                        currentID++;
++                    }
++                }
++                this.jointDegreeAvaStats.get(firstCK.getSourceTable()).get(scaledRVFrequency.getKey().get(0)).startIndex[firstCKIndex] = end % firstCKIdsLength;
++                this.jointDegreeAvaStats.get(secondCK.sourceTable).get(scaledRVFrequency.getKey().get(1)).startIndex[secondCKIndex] = secondCKStartingIndex;
++                continue;
++            }
++
+             int[] firstFKIDFrequencs = new int[firstCKIdsLength];
+ 
+             firstCKStartingIndex = calculateFirstFKIDFrequencies(frequency, firstCKIdsLength, firstFKIDFrequencs, firstCKStartingIndex);

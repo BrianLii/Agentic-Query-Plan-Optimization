@@ -1,0 +1,43 @@
+services:
+  pd:
+    image: pingcap/pd:v8.5.3
+    command:
+      - --name=pd
+      - --data-dir=/data/pd
+      - --client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://pd:2379
+      - --peer-urls=http://0.0.0.0:2380
+      - --advertise-peer-urls=http://pd:2380
+      - --initial-cluster=pd=http://pd:2380
+    volumes:
+      - job-pd-data:/data/pd
+
+  tikv:
+    image: pingcap/tikv:v8.5.3
+    depends_on:
+      - pd
+    command:
+      - --addr=0.0.0.0:20160
+      - --advertise-addr=tikv:20160
+      - --pd=pd:2379
+      - --data-dir=/data/tikv
+    volumes:
+      - job-tikv-data:/data/tikv
+
+  tidb:
+    image: pingcap/tidb:v8.5.3
+    depends_on:
+      - pd
+      - tikv
+    command:
+      - --store=tikv
+      - --path=pd:2379
+      - --advertise-address=tidb
+      - --host=0.0.0.0
+    ports:
+      - "4000:4000"
+      - "10080:10080"
+
+volumes:
+  job-pd-data:
+  job-tikv-data:

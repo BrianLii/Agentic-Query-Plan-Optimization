@@ -1,0 +1,3 @@
+# IMDb -> CSV converter (benchmark/scripts/prepare_imdb.py). Use Python 3.12.
+Cinemagoer==2022.12.27
+SQLAlchemy>=1.4,<2

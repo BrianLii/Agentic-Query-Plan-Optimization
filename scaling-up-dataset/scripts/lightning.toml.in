@@ -1,0 +1,41 @@
+# tidb-lightning (physical/local backend) config; run_lightning.sh fills @WORK@.
+# Runs in a container on the compose network, with the work dir mounted at /work.
+[lightning]
+level = "info"
+file = "/work/lightning.log"
+check-requirements = true
+
+[checkpoint]
+enable = false
+
+[tikv-importer]
+backend = "local"
+sorted-kv-dir = "/work/sorted-kv"
+# Tables are created (empty, with the JOB indexes) before the import.
+duplicate-resolution = "none"
+
+[mydumper]
+data-source-dir = "/work/csv"
+no-schema = true
+character-set = "utf8mb4"
+
+[mydumper.csv]
+separator = ","
+delimiter = '"'
+header = false
+not-null = false
+null = '\N'
+backslash-escape = false
+trim-last-separator = false
+
+[tidb]
+host = "tidb"
+port = 4000
+user = "root"
+password = ""
+status-port = 10080
+pd-addr = "pd:2379"
+
+[post-restore]
+checksum = "required"
+analyze = "off"
